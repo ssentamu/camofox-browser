@@ -1,4 +1,5 @@
 import { describe, expect, test } from '@jest/globals';
+import { readFileSync } from 'node:fs';
 import { OS_NAME } from 'camoufox-js/dist/pkgman.js';
 import {
   BUNDLED_CAMOUFOX_RELEASE,
@@ -30,5 +31,13 @@ describe('bundled Camoufox download', () => {
     [undefined, undefined, false],
   ])('treats installed %s-%s as newer: %s', (version, release, expected) => {
     expect(isNewerThanBundled({ version, release })).toBe(expected);
+  });
+
+  test.each(['Dockerfile', 'Dockerfile.ci', 'Makefile', 'build.ps1'])('%s defaults to the same browser', (file) => {
+    const text = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf-8');
+    const [, version] = text.match(/^\s*(?:ARG CAMOUFOX_VERSION|VERSION|\[string\]\$CamoufoxVersion)\s*\??=\s*'?([\w.]+)/m);
+    const [, release] = text.match(/^\s*(?:ARG CAMOUFOX_RELEASE|RELEASE|\[string\]\$CamoufoxRelease)\s*\??=\s*'?([\w.]+)/m);
+
+    expect(`${version}-${release}`).toBe(`${BUNDLED_CAMOUFOX_VERSION}-${BUNDLED_CAMOUFOX_RELEASE}`);
   });
 });

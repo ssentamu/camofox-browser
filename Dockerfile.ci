@@ -4,8 +4,8 @@
 # Trixie, not bookworm: the arm64 better-sqlite3 binary needs glibc 2.38 or newer.
 FROM node:22-trixie-slim
 
-ARG CAMOUFOX_VERSION=135.0.1
-ARG CAMOUFOX_RELEASE=beta.24
+ARG CAMOUFOX_VERSION=152.0.4
+ARG CAMOUFOX_RELEASE=beta.30
 ARG TARGETARCH
 
 # Install dependencies for Camoufox (Firefox-based)

@@ -60,9 +60,11 @@ $ContainerPort = 9377
 # Map architecture to upstream release filenames
 if ($Arch -eq 'aarch64') {
     $CamoufoxArch = 'arm64'
+    $DockerPlatform = 'linux/arm64'
     $YtDlpSuffix = '_aarch64'
 } else {
     $CamoufoxArch = 'x86_64'
+    $DockerPlatform = 'linux/amd64'
     $YtDlpSuffix = ''
 }
 
@@ -102,7 +104,8 @@ function Invoke-Build {
 
     Write-Step "Building Docker image: $ImageTag"
     docker build `
-        --build-arg "ARCH=$Arch" `
+        --platform $DockerPlatform `
+        --build-arg "ARCH=$CamoufoxArch" `
         --build-arg "CAMOUFOX_VERSION=$CamoufoxVersion" `
         --build-arg "CAMOUFOX_RELEASE=$CamoufoxRelease" `
         -t $ImageTag `

@@ -60,7 +60,8 @@ WORKDIR /app
 
 COPY package.json package-lock.json ./
 COPY scripts/ ./scripts/
-RUN npm ci --omit=dev
+# The browser is already baked in above; keep the version chosen by the build args.
+RUN CAMOFOX_SKIP_DOWNLOAD=1 npm ci --omit=dev
 
 COPY server.js ./
 COPY camofox.config.json ./

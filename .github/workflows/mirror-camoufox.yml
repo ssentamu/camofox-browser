@@ -38,9 +38,16 @@ jobs:
             exit 1
           fi
 
-          # Keep a malformed upstream release from exhausting the hosted runner.
-          if [[ "$total_bytes" -gt $((10 * 1024 * 1024 * 1024)) ]]; then
-            echo "Upstream assets total ${total_bytes} bytes, above the 10 GiB safety limit." >&2
+          # GitHub rejects release assets of 2 GiB or more, so fail before copying anything.
+          too_large=$(jq -r '.assets[] | select(.name | test("^camou(fox|cat)-[A-Za-z0-9._-]+\\.zip$")) | select(.size >= 2147483648) | .name' upstream-release.json)
+          if [[ -n "$too_large" ]]; then
+            echo "Upstream assets too large for a GitHub release (2 GiB limit): ${too_large}" >&2
+            exit 1
+          fi
+
+          # Archives are copied one at a time, so this only guards against a malformed release.
+          if [[ "$total_bytes" -gt $((20 * 1024 * 1024 * 1024)) ]]; then
+            echo "Upstream assets total ${total_bytes} bytes, above the 20 GiB safety limit." >&2
             exit 1
           fi
 
@@ -54,26 +61,49 @@ jobs:
       - name: Skip an already mirrored release
         id: existing
         shell: bash
+        env:
+          MIRROR_TAG: ${{ steps.upstream.outputs.mirror_tag }}
         run: |
           set -euo pipefail
 
-          if gh release view "${{ steps.upstream.outputs.mirror_tag }}" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+          # A draft is left over from an interrupted run; remove it and start again.
+          is_draft=$(gh release view "$MIRROR_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || echo missing)
+          if [[ "$is_draft" == "false" ]]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Camoufox release ${{ steps.upstream.outputs.source_tag }} is already mirrored."
+            echo "Release ${{ steps.upstream.outputs.source_tag }} is already mirrored."
           else
+            if [[ "$is_draft" == "true" ]]; then
+              gh release delete "$MIRROR_TAG" --repo "$GITHUB_REPOSITORY" --yes
+            fi
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Download browser archives and create checksums
+      - name: Copy browser archives to a draft release
         if: steps.existing.outputs.skip != 'true'
         shell: bash
+        env:
+          MIRROR_TAG: ${{ steps.upstream.outputs.mirror_tag }}
         run: |
           set -euo pipefail
 
           assets_dir=camoufox-assets
           mkdir -p "$assets_dir"
 
-          while IFS=$'\t' read -r name url expected_size; do
+          cat > release-notes.md <<EOF
+          Backup of [${{ steps.upstream.outputs.source_tag }}](${{ steps.upstream.outputs.source_url }}) from \`${UPSTREAM_REPOSITORY}\`.
+
+          This is an availability backup. Verify the archive against \`SHA256SUMS\` before use.
+
+          - Mirrored archives: ${{ steps.upstream.outputs.asset_count }}
+          - Total source size: ${{ steps.upstream.outputs.total_bytes }} bytes
+          EOF
+
+          gh release create "$MIRROR_TAG" --draft \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Camoufox backup ${{ steps.upstream.outputs.source_tag }}" \
+            --notes-file release-notes.md
+
+          while IFS=$'\t' read -r name url expected_size expected_digest; do
             if [[ ! "$name" =~ ^camou(fox|cat)-[A-Za-z0-9._-]+\.zip$ ]]; then
               echo "Unsafe or unexpected upstream asset name: $name" >&2
               exit 1
@@ -89,17 +119,23 @@ jobs:
               echo "Downloaded size mismatch for $name: expected $expected_size, got $actual_size." >&2
               exit 1
             fi
-          done < <(jq -r '.assets[] | select(.name | test("^camou(fox|cat)-[A-Za-z0-9._-]+\\.zip$")) | [.name, .browser_download_url, .size] | @tsv' upstream-release.json)
 
-          (
-            cd "$assets_dir"
-            sha256sum ./*.zip > SHA256SUMS
-          )
+            actual_sha=$(sha256sum "$assets_dir/$name" | cut -d' ' -f1)
+            if [[ -n "$expected_digest" && "$expected_digest" != "sha256:$actual_sha" ]]; then
+              echo "Checksum mismatch for $name: expected $expected_digest, got sha256:$actual_sha." >&2
+              exit 1
+            fi
+            echo "$actual_sha  ./$name" >> "$assets_dir/SHA256SUMS"
+
+            # Upload and delete each archive so the runner only ever holds one.
+            gh release upload "$MIRROR_TAG" "$assets_dir/$name" --repo "$GITHUB_REPOSITORY" < /dev/null
+            rm "$assets_dir/$name"
+          done < <(jq -r '.assets[] | select(.name | test("^camou(fox|cat)-[A-Za-z0-9._-]+\\.zip$")) | [.name, .browser_download_url, .size, .digest // ""] | @tsv' upstream-release.json)
 
           jq \
             --arg source_repository "$UPSTREAM_REPOSITORY" \
             --arg mirrored_at "$(date --utc +%Y-%m-%dT%H:%M:%SZ)" \
-            --arg mirror_tag "${{ steps.upstream.outputs.mirror_tag }}" \
+            --arg mirror_tag "$MIRROR_TAG" \
             '{
               sourceRepository: $source_repository,
               sourceRelease: {
@@ -118,23 +154,13 @@ jobs:
               ]
             }' upstream-release.json > "$assets_dir/manifest.json"
 
-          cat > release-notes.md <<EOF
-          Backup of [${{ steps.upstream.outputs.source_tag }}](${{ steps.upstream.outputs.source_url }}) from \`${UPSTREAM_REPOSITORY}\`.
-
-          This is an availability backup. Verify the archive against \`SHA256SUMS\` before use.
-
-          - Mirrored archives: ${{ steps.upstream.outputs.asset_count }}
-          - Total source size: ${{ steps.upstream.outputs.total_bytes }} bytes
-          EOF
-
       - name: Publish backup release
         if: steps.existing.outputs.skip != 'true'
         shell: bash
+        env:
+          MIRROR_TAG: ${{ steps.upstream.outputs.mirror_tag }}
         run: |
           set -euo pipefail
 
-          gh release create "${{ steps.upstream.outputs.mirror_tag }}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Camoufox backup ${{ steps.upstream.outputs.source_tag }}" \
-            --notes-file release-notes.md \
-            camoufox-assets/*
+          gh release upload "$MIRROR_TAG" camoufox-assets/SHA256SUMS camoufox-assets/manifest.json --repo "$GITHUB_REPOSITORY"
+          gh release edit "$MIRROR_TAG" --draft=false --repo "$GITHUB_REPOSITORY"

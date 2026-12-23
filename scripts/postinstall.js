@@ -20,7 +20,7 @@
 //   JS tooling). The server prints a clear error at startup if the binary
 //   is missing.
 
-import { accessSync, constants, existsSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -143,6 +143,16 @@ function assertExternalExecutable(path) {
   }
 }
 
+async function isCachedBrowserTooNew(versionFile) {
+  try {
+    const { isNewerThanBundled } = await import('../lib/camoufox-download.js');
+    return isNewerThanBundled(JSON.parse(readFileSync(versionFile, 'utf-8')));
+  } catch (err) {
+    warn(`could not check the cached Camoufox version: ${err.message}`);
+    return false;
+  }
+}
+
 export async function main() {
   // Skip binary download entirely when CAMOFOX_SKIP_DOWNLOAD is set.
   if (process.env.CAMOFOX_SKIP_DOWNLOAD === '1' || process.env.CAMOFOX_SKIP_DOWNLOAD === 'true') {
@@ -159,11 +169,18 @@ export async function main() {
     return;
   }
 
-  // Check if binary is already cached — skip download entirely if so.
+  // Keep a cached binary unless it is newer than the release this package
+  // supports; newer browsers break popup tracking.
   const versionFile = join(camoufoxCacheDir(), 'version.json');
   if (existsSync(versionFile)) {
-    process.stdout.write('[camofox-browser] postinstall: Camoufox binary already cached.\n');
-    return;
+    if (!(await isCachedBrowserTooNew(versionFile))) {
+      process.stdout.write('[camofox-browser] postinstall: Camoufox binary already cached.\n');
+      return;
+    }
+    process.stdout.write(
+      '[camofox-browser] postinstall: cached Camoufox is newer than the supported release; replacing it ' +
+        '(set CAMOFOX_SKIP_DOWNLOAD=1 to keep it).\n'
+    );
   }
 
   // Dynamic import with renamed binding to avoid triggering static code scanners

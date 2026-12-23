@@ -202,7 +202,7 @@
       "description": "Camoufox anti-detection browser (Firefox fork). Downloaded at install time by camoufox-js unless CAMOUFOX_EXECUTABLE points to an external bundle.",
       "source": "https://github.com/nicedayzhu/camoufox/releases",
       "installer": "camoufox-js (npm)",
-      "installedBy": "postinstall script: npx camoufox-js fetch, skipped when CAMOUFOX_EXECUTABLE is set",
+      "installedBy": "postinstall script: lib/camoufox-download.js (pinned release), skipped when CAMOUFOX_EXECUTABLE is set",
       "sizeApprox": "300MB",
       "platforms": [
         "linux-x86_64",

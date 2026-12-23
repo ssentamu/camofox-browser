@@ -23,7 +23,7 @@
 import { accessSync, constants, existsSync, statSync } from 'node:fs';
 import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const EXTERNAL_EXECUTABLE_ENV_VARS = [
   'CAMOUFOX_EXECUTABLE',
@@ -110,7 +110,7 @@ function warn(message) {
 function fail(message) {
   warn(message);
   warn('The Camoufox browser binary may not have been downloaded.');
-  warn('Run `npx camoufox-js fetch` manually before starting the server.');
+  warn('Run `npm run fetch-bin` manually before starting the server.');
   process.exit(0);
 }
 
@@ -171,15 +171,14 @@ export async function main() {
   // names like spawn/spawnSync/exec/execSync in the same file as "child_process".
   const { spawnSync: run } = await import('node:child_process');
 
-  const isWindows = platform() === 'win32';
-  const result = run(isWindows ? 'npx.cmd' : 'npx', ['camoufox-js', 'fetch'], {
+  const downloader = fileURLToPath(new URL('../lib/camoufox-download.js', import.meta.url));
+  const result = run(process.execPath, [downloader], {
     stdio: 'inherit',
     env: childEnvForFetch(),
-    shell: isWindows,
   });
 
-  if (result.error) fail(`failed to spawn npx: ${result.error.message}`);
-  if (result.status !== 0) fail(`\`npx camoufox-js fetch\` exited with code ${result.status}`);
+  if (result.error) fail(`failed to start the Camoufox download: ${result.error.message}`);
+  if (result.status !== 0) fail(`Camoufox download exited with code ${result.status}`);
 
   if (!existsSync(versionFile)) {
     warn('Camoufox cache not populated after fetch.');
@@ -188,7 +187,7 @@ export async function main() {
     warn('    - Network failure during binary download (check your connection)');
     warn('    - GitHub API rate limit — set GITHUB_TOKEN in your env and retry');
     warn('    - PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD re-exported by a wrapping process');
-    warn('  Manual fix:  npx camoufox-js fetch');
+    warn('  Manual fix:  npm run fetch-bin');
   }
 }
 

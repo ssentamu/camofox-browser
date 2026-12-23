@@ -1,4 +1,5 @@
-FROM node:22-slim AS camofox-browser
+# Trixie, not bookworm: the arm64 better-sqlite3 binary needs glibc 2.38 or newer.
+FROM node:22-trixie-slim AS camofox-browser
 
 # Pinned Camoufox version for reproducible builds
 # Update these when upgrading Camoufox
@@ -25,7 +26,7 @@ RUN apt-get update && apt-get install -y \
     libxtst6 \
     # Mesa OpenGL/EGL for WebGL support (software rendering via llvmpipe)
     # Without these, Firefox cannot create WebGL contexts -- a major bot detection signal
-    libegl1-mesa \
+    libegl1 \
     libgl1-mesa-dri \
     libgbm1 \
     # Xvfb virtual display -- runs Camoufox as if on a real desktop (better anti-detection)
@@ -61,7 +62,13 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY scripts/ ./scripts/
 # The browser is already baked in above; keep the version chosen by the build args.
-RUN CAMOFOX_SKIP_DOWNLOAD=1 npm ci --omit=dev
+# better-sqlite3 may have to compile from source, which the slim image cannot do.
+# Remove the toolchain in the same layer so it does not end up in the image.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential python3 \
+    && CAMOFOX_SKIP_DOWNLOAD=1 npm ci --omit=dev \
+    && apt-get purge -y --auto-remove build-essential \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY server.js ./
 COPY camofox.config.json ./

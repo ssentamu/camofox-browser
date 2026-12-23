@@ -1,7 +1,8 @@
 # CI/CD Dockerfile — downloads binaries during build (no bind mounts needed).
 # For local builds with pre-downloaded binaries, use the default Dockerfile + Makefile.
 
-FROM node:20-slim
+# Trixie, not bookworm: the arm64 better-sqlite3 binary needs glibc 2.38 or newer.
+FROM node:22-trixie-slim
 
 ARG CAMOUFOX_VERSION=135.0.1
 ARG CAMOUFOX_RELEASE=beta.24
@@ -25,7 +26,7 @@ RUN apt-get update && apt-get install -y \
     libxss1 \
     libxtst6 \
     # Mesa OpenGL/EGL for WebGL support (software rendering via llvmpipe)
-    libegl1-mesa \
+    libegl1 \
     libgl1-mesa-dri \
     libgbm1 \
     # Xvfb virtual display
@@ -65,7 +66,14 @@ WORKDIR /app
 
 COPY package.json package-lock.json ./
 COPY scripts/ ./scripts/
-RUN CAMOFOX_SKIP_DOWNLOAD=1 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --production
+# better-sqlite3 may have to compile from source, which the slim image cannot do.
+# Remove the toolchain in the same layer so it does not end up in the image.
+# The browser is already baked in above.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential python3 \
+    && CAMOFOX_SKIP_DOWNLOAD=1 npm ci --omit=dev \
+    && apt-get purge -y --auto-remove build-essential \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY server.js ./
 COPY camofox.config.json ./

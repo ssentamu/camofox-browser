@@ -8,6 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read # required by the reusable ClawHub workflow
   contents: read
   id-token: write
 
